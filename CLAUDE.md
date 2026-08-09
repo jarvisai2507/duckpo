@@ -7,7 +7,8 @@
 - 대통령(본인)은 **덕포산업단지 지역 사건으로 국가(행정기관)를 상대로 다투는 중**이다. 불합리하게 재산적 손해를 입은 입장이며, 이 사건은 수년간 해결되지 않았고 혼자서 대응할 여건이 충분치 않았다.
 - 과거 공무원들의 부당한 행태(행패)로 막대한 재산 손실을 입었고, **이제 AI 기술의 발전을 도구 삼아 이 문제를 체계적으로 타파**하고자 이 시스템을 구축했다.
 - 따라서 이 체계의 모든 요소는 그 목적에 복무한다:
-  - **원본자료 149건**(case_evidence/case-files) = 국가를 상대하는 **증거** — 원본 불변 원칙은 증거능력 보전을 위한 것
+  - **원본자료 약 300건 규모**(case_evidence/case-files) = 국가를 상대하는 **증거** — 원본 불변 원칙은 증거능력 보전을 위한 것
+    → **정확한 수치를 문서에 박아넣지 않는다**(반드시 낡는다). 현황은 항상 `select * from public.v_intake_status;` 로 조회한다.
   - **극도의 보안**(로그인 요새, 2인 체계) = 상대가 국가이므로
   - **일일 기록** = 대응 과정의 타임라인이자 이력
   - **실장 조직** = 법무실장(법적 대응)·정보실장(자료 조사·수집)·기록실장(문서화)·감사실장(내부 견제)·기획/총무(운영) — 국가를 상대하려면 완벽한 시스템이어야 한다
@@ -21,11 +22,101 @@
 - 로그인 게이트: `auth.js` (Supabase 인증 — **대통령 1명 + 관리자 1명**만 등록 가능, 이후 가입 영구 차단)
 - 빌드 도구 없음 — 순수 정적 HTML/JS.
 
+## 🧭 코드베이스 구조 & 개발 규약
+
+**파일 전체 (이게 전부다 — 빌드·패키지 매니저·테스트·린터 없음, supabase-js는 CDN 로드):**
+
+| 파일 | 역할 |
+|---|---|
+| `index.html` | 게시판 — 로그인 게이트, 날짜별 그룹, 검색, 펼침/접힘, `?dept=실장key` 필터 |
+| `org.html` | 조직도 — 실장 카드 시각화 + 실장별 기록 건수 (카드 클릭 → `index.html?dept=`) |
+| `auth.js` | 공용 로그인/최초 등록 게이트. `window.duckpo = { sb, requireLogin, logout }` 노출 |
+| `.github/workflows/auto-publish.yml` | `claude/**` push → `main`에 ff-merge(불가 시 merge commit) → `deploy-pages`를 `workflow_dispatch`로 호출 |
+| `.github/workflows/deploy-pages.yml` | `main`에서 GitHub Pages 배포 (Pages Source가 "GitHub Actions"가 아니면 실패 없이 건너뜀) |
+| `.github/workflows/keepalive-supabase.yml` | 매일 06:17 UTC 공개 RPC(`registration_status`) 핑 — 무료플랜 자동정지 예방. 빨간 X = 관리자 확인 필요 |
+| `docs/관리자-런북.md` | 관리자(기술 환경) 전용 — 네트워크 정책·커넥터·정지 복구 절차. 기술 세부는 여기에만 적는다 |
+| `README.md` | 공개용 소개 (보안 구도 설명) |
+
+**개발 규약 (코드 변경 시):**
+
+- **페이지 패턴**: 모든 페이지는 ① `#authGate` 게이트 마크업 → ② supabase-js CDN `<script>` → ③ `auth.js` → ④ `duckpo.requireLogin(async (sb) => { ... })` 콜백 안에서만 데이터 조회 — 이 순서를 지킨다. 게이트 마크업·게이트 CSS는 `index.html`/`org.html` 두 파일에 중복되어 있으므로 **수정 시 양쪽을 동기화**한다.
+- **XSS**: DB에서 온 값을 DOM에 넣을 때는 반드시 `escapeHtml()`을 거친다 (기록 본문에 어떤 텍스트든 들어올 수 있다).
+- **테마**: 색상은 `:root` CSS 변수로만 정의하고 `@media (prefers-color-scheme: dark)` 오버라이드를 함께 제공한다.
+- **키 취급**: `auth.js`의 `sb_publishable_...` 키는 공개 설계 키(비밀 아님, 방어는 RLS) — 단 service_role 등 진짜 비밀은 어떤 파일·커밋에도 넣지 않는다.
+- **언어**: UI 텍스트·코드 주석·커밋 메시지 모두 한국어.
+- **로컬 확인**: 브라우저로 파일을 직접 열거나 `python3 -m http.server`면 충분하다 (데이터 확인은 Supabase 로그인 필요).
+- **배포**: 작업 브랜치(`claude/**`)에 commit & push만 하면 자동으로 `main` 머지 + Pages 배포된다. `main`에 직접 push하지 않는다.
+
 ## 🗄️ Supabase 인프라 (자료의 본거지)
 
 - 프로젝트: `rspxgsytxhlsauqohdbe` (https://rspxgsytxhlsauqohdbe.supabase.co)
-- `public.posts` — 일일 기록. (id text PK "YYYY-MM-DD-NNN", date, time, title, summary(요약), detail(상세내용), tags text[], dept, created_at). RLS: authenticated 전용, anon 차단.
-- `public.case_evidence` + 버킷 `case-files` — **원본자료(법무실장 소관, 149건)**. 비공개 버킷.
+- **현황 수치는 문서에 적지 않는다.** 언제나 아래 한 줄로 확인한다 (박아넣은 숫자는 반드시 낡는다):
+  ```sql
+  select * from public.v_intake_status;   -- 대장·게시판·미판독·기한·공백 현황 일람
+  ```
+
+### 판단 사슬 (증거 → 사실 → 쟁점) — 이 체계의 뼈대
+
+금고는 단순 저장소가 아니라 **추론 체계**다. 자료는 다음 순서로 흐른다:
+
+```
+[반입] intake ──→ [원본] case_evidence + 버킷 case-files
+                        ↓
+        [판독] evidence_text(문서단위) · evidence_page_text(쪽단위 원문)
+                        ↓
+        [분류] evidence_class (기관원본/제3자원본/작업본/가공본 · 발송가부)
+                        ↓
+        [사실] fact ──상충── fact_conflict
+                        ↓
+        [쟁점] issue ──대상── disposition(처분)
+                        ↓
+        [법령] statute        deadline_critical(법정기한)
+```
+
+| 표 | 소관 | 역할 |
+|---|---|---|
+| `intake` | 총무 | 반입구 대장 (원본파일명·바이트·sha256·출처·상태·기한) |
+| `case_evidence` | 법무 | **원본 대장** (evidence_no·doc_date·agency·storage_path). **읽기 전용** |
+| `evidence_text` | 기록 | 문서 단위 판독본 (본문·총쪽수·확인쪽수·판독방법 → `신뢰등급` A/B/C **자동계산**) |
+| `evidence_page_text` | 기록 | **쪽 단위 원문** — 사실 검증의 근거가 되는 원장 |
+| `evidence_class` | 감사 | 증거 성격 판정 + 외부 발송 가부 |
+| `fact` | 법무 | 사실 (주체·행위·수치·근거증거·인용문·확정도·자가검증필) |
+| `fact_conflict` | 감사 | 사실 간 충돌 등재·해소 |
+| `issue` | 법무 | 쟁점 (법적근거·필요사실·강도·반박위험) |
+| `disposition` | 법무 | 처분 (처분청·고시번호·통지수령일·대체처분) |
+| `statute` | 법무 | 법령 축자본문 (시행일·공포번호·출처 → `신뢰등급` 자동계산) |
+| `deadline_critical` | 법무 | 법정기한 (기산일·만료일·근거·법적확정여부) |
+| `posts` | 기록 | 일일 기록 (id "YYYY-MM-DD-NNN", date, time, title, summary, detail, tags, dept, category) |
+| `posts_read` | 감사 | 기록 판독 추적 (미이행지시·기한언급 감시) |
+| `change_log` | 감사 | 변경이력 (대상표·대상키·변경컬럼·이전값·이후값) |
+| `category_meta` | 총무 | 기록 분류 메타 (※ 현재 `index.html`이 읽지 않음 — 화면 반영은 미구현 과제) |
+| `confusable_pairs` | 감사 | 오독위험 표현 사전 |
+| `app_settings` | 총무 | 세팅모드 스위치 |
+
+**요약창(뷰) `v_*`** — 전부 `security_invoker=on`(RLS 우회 없음):
+현황판 `v_intake_status`·`v_axis_board` / 할일·완료 `v_*_todo`·`v_*_ready` /
+공백탐지 `v_fact_orphan`·`v_issue_gap` / 발송가능 `v_sendable` / 이중판독 `v_page_dual_verified`
+
+### ⚙️ 검증 관문은 사람의 다짐이 아니라 DB가 강제한다 (실장 필독)
+
+감사실장 지침(사실관계 3단계 검증)은 **코드로 박혀 있어 우회할 수 없다**:
+
+- `verify_fact(fact_no)` — 사실의 `인용문`이 `evidence_page_text` 원문에 **글자 그대로 존재해야만** 통과. 통과해야 `자가검증필`이 선다.
+- **고위험 구절**(금액·기한·법조문 — `is_high_risk_citation`)은 **이중 독립 판독**(`v_page_dual_verified`) 없이는 확정 **거부**.
+- `trg_fact_reset_verification` — 인용문·근거증거·확인쪽수·행위를 고치면 **검증필 자동 해제**.
+- `trg_*_declare_guard`(`check_declared_correction`) — "정정/수정/시정"이라 선언해놓고 실제로 아무 필드도 안 고치면 **저장 자체를 거부**.
+- `scan_confusable_risk` + `confusable_pairs` — 과거 실제 오독 표현이 인용문에 섞이면 경보.
+- `run_verification_selftest()` — 검증 체계 자체의 자가진단(8항목). **구조를 손댄 뒤에는 반드시 돌려본다.**
+
+### 🔐 자물쇠 구도
+
+- **anon(비로그인)**: 모든 표 권한 **0**. `registration_status()`·`user_exists()`만 호출 가능(로그인 화면용).
+- **authenticated**: 모든 접근이 `public.is_allowed()` 관문을 통과해야 한다.
+  `is_allowed()` = `role='president'` **이거나** `setup_mode='true'`.
+  → 세팅끝(false) 상태면 **대통령만** 자료에 닿는다.
+- **`case_evidence`**: 정책도 SELECT 전용, 권한도 SELECT만 — **자물쇠 두 겹**. 등재·수정은 관리 경로(service_role/마이그레이션)로만.
+- **버킷 `case-files`**: 비공개 + 접근규칙 0건. 대형본은 50MB 한도로 조각 분할보관(재조립 안내는 각 `note` 참조).
+- **SECURITY DEFINER 함수**: 전부 `search_path=''` 고정. `verify_fact`는 authenticated 전용, `log_change`는 트리거 전용(직접 호출 불가).
 - 가입 차단: `auth.users` BEFORE INSERT 트리거(`block_signups_when_user_exists`) — **대통령(president) 1명 + 관리자(admin) 1명**만 허용(역할은 `raw_user_meta_data.role`), 그 외 가입 전부 거부.
 - `public.registration_status()` RPC — 로그인 화면이 어느 직책이 미등록인지 판단하는 용도 (`{president: bool, admin: bool}`만 노출).
 - `public.app_settings`의 `setup_mode` + `public.set_setup_mode(bool)` — 세팅 모드 스위치. false면 관리자 로그인 차단(ban)·세션 무효화·RLS 접근 차단, true면 재개. 클라이언트 권한 없음(관리 경로 전용).
@@ -55,8 +146,10 @@
 - **3) 무손실 기록 (핵심)**: "기록"류 발동어가 떨어졌는데 Supabase 직접 저장이 불가하면, 기록실장이 내용을 **완성**해 **바로 붙여넣을 수 있는 SQL 블록**을 만들어 대통령에게 드린다. 대통령이 대시보드 SQL Editor에 붙이면 그대로 저장된다. **완전성 원칙 그대로 — 어떤 내용도 생략하지 않는다.** 블록 형식:
   ```sql
   -- ① 채번 (오늘 날짜 YYYY-MM-DD 로 치환)
+  --    id 정규식 조건 필수 — 규칙 밖 id(예: 'PROGRESS-2026-07-29')가 섞이면 형변환 오류로 죽는다
   select coalesce(max(substring(id from 12)::int), 0) + 1 as next_n
-  from public.posts where date = 'YYYY-MM-DD';
+  from public.posts
+  where date = 'YYYY-MM-DD' and id ~ '^\d{4}-\d{2}-\d{2}-\d+$';
   -- ② INSERT (위 next_n 을 NNN 세 자리로 치환, KST 시각 기입)
   insert into public.posts (id, date, time, title, summary, detail, tags, dept)
   values ('YYYY-MM-DD-NNN', 'YYYY-MM-DD', 'HH:MM', '제목',
@@ -67,7 +160,9 @@
 
 ## 🔒 원본 불변 원칙 (법무실장)
 
-- `case_evidence`(원본 목록)와 `case-files`(원본 파일)은 **읽기 전용**이다. 로그인 사용자도 열람만 가능(SELECT 전용 정책).
+- `case_evidence`(원본 목록)와 `case-files`(원본 파일)은 **읽기 전용**이다. 로그인 사용자도 열람만 가능.
+  방어는 **두 겹**이다 — ① RLS 정책이 SELECT 전용(`authenticated_read_allowed`) ② `authenticated`에 SELECT 권한만 부여.
+  둘 중 하나만 있으면 나중에 한 줄로 뚫린다. **어느 한 겹도 없애지 말 것.**
 - 원본의 수정·삭제는 금지. 재정리·분류·가공이 필요하면 **별도 정리 테이블/뷰**를 만들어 수행한다.
 - 원본에 대한 구조적 변경은 대통령의 명시적 지시가 있을 때만, 관리 경로(마이그레이션)로 수행한다.
 
@@ -230,8 +325,11 @@
    - 날짜/시간은 **한국 시간(KST)**: `TZ=Asia/Seoul date '+%Y-%m-%d %H:%M'`
    - `NNN` 채번(같은 날짜 안에서 001부터 증가) — 먼저 조회:
      ```sql
+     -- id 정규식 조건 필수 — 규칙 밖 id가 섞인 날짜(2026-07-29에 'PROGRESS-2026-07-29' 1건)에서
+     -- 이 조건이 없으면 substring(...)::int 가 형변환 오류로 실패한다
      select coalesce(max(substring(id from 12)::int), 0) + 1 as next_n
-     from public.posts where date = 'YYYY-MM-DD';
+     from public.posts
+     where date = 'YYYY-MM-DD' and id ~ '^\d{4}-\d{2}-\d{2}-\d+$';
      ```
    - INSERT (summary/detail은 dollar-quoting `$q$...$q$` / `$d$...$d$` 사용 권장 — 따옴표/줄바꿈 안전):
      ```sql
