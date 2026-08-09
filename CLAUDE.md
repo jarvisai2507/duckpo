@@ -168,3 +168,24 @@ CLAUDE.md에는 **매 응답/매 대화 시작마다 항상 작동해야 하는 
 - **🔴 주간 전체 모델 한도 잔여 20% 미만이면 신규 서브에이전트·`Workflow` 착수를 자동 금지**하고 대통령 보고·승인 후에만 예외 진행한다.
 - 대화가 300k를 넘으면 인계 준비를 시작한다.
 - 실시간 표시 방법·모델 설정 세부·서브에이전트 고정비 실측치는 `docs/rules/token-management.md` 참고.
+
+## 🔀 GitHub 변경 운영 원칙
+
+main 브랜치는 직접 변경하지 않는다.
+
+모든 변경은 **작업 브랜치 생성 → commit → push → GitHub Actions 검증 → Pull Request 생성 → 대표님 검토 → merge** 순서로 진행한다.
+
+금지:
+- main 직접 push
+- workflow_dispatch로 main 자동 반영
+- PR 승인 없는 자동 merge
+
+`auto-publish.yml`은 테스트 실행 → PR 생성까지만 담당한다. main 반영은 대표님 검토 후 수동 merge한다.
+
+GitHub Ruleset 적용 항목:
+- Pull Request 필수
+- 승인 요구는 저장소 협업자 구조에 따라 설정
+- Force push 차단
+- 삭제 차단
+
+단독 운영 저장소에서는 PR 검토 절차는 유지하되, 승인 규칙 적용 여부는 실제 협업 구조 확인 후 결정한다.
